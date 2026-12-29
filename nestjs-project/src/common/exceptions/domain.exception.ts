@@ -48,3 +48,27 @@ export class TokenReuseDetectedException extends DomainException {
     );
   }
 }
+
+export class VideoNotFoundException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_FOUND', 404, 'Video not found');
+  }
+}
+
+export class ChannelNotFoundException extends DomainException {
+  constructor() {
+    super('CHANNEL_NOT_FOUND', 404, 'Channel not found for user');
+  }
+}
+
+export class VideoTooLargeException extends DomainException {
+  constructor() {
+    super('VIDEO_TOO_LARGE', 400, 'Video exceeds the 10GB upload limit');
+  }
+}
+
+export class InvalidVideoStateException extends DomainException {
+  constructor(message = 'Video is not in a valid state for this operation') {
+    super('INVALID_VIDEO_STATE', 409, message);
+  }
+}

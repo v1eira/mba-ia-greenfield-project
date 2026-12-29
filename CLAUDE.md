@@ -23,7 +23,7 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
 - **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Message Queue** (BullMQ + Redis) → video processing job queue (Phase 03)
 - **Email Service** (SMTP) → account confirmation and password recovery
 
 ## Docker Networking
@@ -105,3 +105,35 @@ Skip documentation lookup only for trivial operations such as:
 
 If a library is involved and there is uncertainty, documentation lookup is mandatory.
 If the documentation returned does not match the installed version, flag the discrepancy before proceeding.
+## Videos (Phase 03 — Upload e Processamento de Vídeos)
+
+Implemented in `nestjs-project/src/videos/`; decisions in
+`docs/decisions/technical-decisions-phase-03-videos.md`, planning artifacts in
+`docs/phases/phase-03-videos/`.
+
+- **Upload (até 10GB):** o cliente nunca envia o arquivo pela API.
+  `POST /videos/uploads` (JWT) pré-cadastra o vídeo como `draft` no canal do
+  usuário, inicia um multipart upload no object storage (MinIO local, S3 em
+  produção) e devolve URLs pré-assinadas por parte (partes ≥ 8MiB, no máximo
+  ~1000). `POST /videos/:publicId/complete-upload` (dono) conclui o multipart
+  com os ETags, move o vídeo para `processing` e enfileira o job.
+- **Fila e worker:** BullMQ + Redis, fila `video-processing`, job
+  `process-video { videoId }`, 3 tentativas com backoff exponencial e jobs
+  falhos retidos (dead-letter). O worker roda em container separado
+  (`video-worker`, entrypoint `src/worker.ts`), baixa o original, extrai
+  duração/metadados com ffprobe, gera thumbnail com FFmpeg (frame em ~10% da
+  duração) e fecha o status em `ready` — ou `error` com `error_message` após
+  esgotar as tentativas. O processamento é idempotente.
+- **Status:** `draft → processing → ready/error`, persistido na tabela
+  `videos` (ligada ao canal, `public_id` curto único com retry em colisão,
+  chaves `videos/{channelId}/{publicId}/original{ext}` e `.../thumbnail.jpg`).
+- **Leitura/streaming/download:** vídeo `ready` é público
+  (`GET /videos/:publicId`, `/stream`, `/download` devolvendo GET
+  pré-assinado; range requests/206 são atendidos pelo storage e download usa
+  Content-Disposition attachment). Vídeos não-ready só aparecem para o dono
+  via `/videos/mine...`. Gestão exige JWT; não-dono recebe 404.
+- **Infra no Compose** (`nestjs-project/compose.yaml`): `minio` (9000/9001),
+  `redis` (6379) e `video-worker` sobem junto de API, PostgreSQL e Mailpit.
+  Hosts internos pelos nomes dos serviços; `STORAGE_PUBLIC_ENDPOINT` é o
+  endpoint embutido nas URLs pré-assinadas acessadas pelo navegador. O bucket
+  é criado de forma idempotente pela aplicação no primeiro uso.
